@@ -5,7 +5,7 @@ import threading
 import requests
 import __SHARED as SHARED
 
-BASE_URL = "https://api.staging.spacetraders.io/v2/"
+BASE_URL = "https://api.spacetraders.io/v2/"
 
 
 def rate_limit_retry(func, max_tries=10):
