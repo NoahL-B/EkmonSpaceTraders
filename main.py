@@ -790,12 +790,22 @@ def charting_explorer(ship, system=None, cargo_refuel=True, priority="NORMAL"):
         dbFunctions.access_update_ship_assignment(ship, assignmentSystem=system)
 
 
+def can_be_imported(system, trade_good):
+    system_markets = dbFunctions.get_markets_from_access(system)
+    for market in system_markets:
+        for trade_good_entry in market["tradeGoods"]:
+            if trade_good_entry['symbol'] == trade_good and trade_good_entry['type'] == 'IMPORT':
+                return True
+    return False
+
+
 @thread_stop_clean_exit
 def minerLoop(ship, waypoint, lock=None, surveys=None, priority="NORMAL"):
     ship_stats = auto_nav(ship, waypoint, priority=priority)
     cooldown = api_functions.get_ship_cooldown(TOKEN, ship, priority)
     time.sleep(api_functions.cooldown_to_time_delay(cooldown))
     timeSinceLast = datetime.now()
+    system = ship_stats['data']['nav']['systemSymbol']
     while not stop_flag.is_set():
         new_time = datetime.now()
         diff = new_time - timeSinceLast
@@ -816,10 +826,12 @@ def minerLoop(ship, waypoint, lock=None, surveys=None, priority="NORMAL"):
             if "data" in extraction.keys():
                 if extraction['data']['extraction']['yield']['units'] > 0:
                     # print(ship + ": Extracted " + str(extraction['data']['extraction']['yield']['units']) + " " + extraction['data']['extraction']['yield']['symbol'])
-                    if extraction['data']['extraction']['yield']['symbol'] not in ['IRON', 'QUARTZ_SAND', 'IRON_ORE', 'ELECTRONICS', 'MICROPROCESSORS', 'SILICON_CRYSTALS', 'COPPER', 'COPPER_ORE']:
+                    if not can_be_imported(system, extraction['data']['extraction']['yield']['symbol']):
                         api_functions.jettison_cargo(TOKEN, ship, extraction['data']['extraction']['yield']['symbol'],
                                                      extraction['data']['extraction']['yield']['units'],
                                                      "HIGH")  # only high priority because we don't want the mining haulers to see the item in inventory and attempt to collect it.
+                if "cooldown" in extraction["data"].keys():
+                    tka_sleep(extraction["data"]["cooldown"]["totalSeconds"])
             else:
                 error_code = extraction["error"]["code"]
                 if error_code not in [4221, 400, 4000]:
@@ -1303,11 +1315,13 @@ def commandPhaseB(ship, system=None, priority="NORMAL"):
             if s["assignmentType"] in ["MINING_SHIP", "SURVEYOR", "SIPHON_SHIP"]:
                 dbFunctions.access_update_ship_assignment(ship_name, hasAssignment=False)
             elif s["assignmentType"] in ["ASTEROID_HAULER", "GAS_GIANT_HAULER"]:
-                dbFunctions.access_update_ship_assignment(ship_name, assignmentType="CHARTING_EXPLORER", assignmentSystem="", assignmentWaypoint="")
+                dbFunctions.access_update_entry('shipassignments', ['assignmenttype', 'assignmentsystem', 'assignmentwaypoint'], ['CHARTING_EXPLORER', None, None], ['shipname'], [ship_name])
+                #dbFunctions.access_update_ship_assignment(ship_name, assignmentType="CHARTING_EXPLORER", assignmentSystem="", assignmentWaypoint="")
     print("PROGRAM REQUIRES RESTART TO SHUT DOWN MINING OPERATIONS")
 
-
-    dbFunctions.access_update_ship_assignment(ship, assignmentType="COMMAND_PHASE_C", assignmentSystem="", assignmentWaypoint="")
+    dbFunctions.access_update_entry('shipassignments', ['assignmenttype', 'assignmentsystem', 'assignmentwaypoint'],
+                                    ['COMMAND_PHASE_C', None, None], ['shipname'], [ship_name])
+    # dbFunctions.access_update_ship_assignment(ship, assignmentType="COMMAND_PHASE_C", assignmentSystem="", assignmentWaypoint="")
     stop_threads_and_wait()
 
 
@@ -1346,7 +1360,7 @@ def commandPhaseC(ship, priority="NORMAL"):
                     new_ship_name = api_functions.buyLightHauler(TOKEN, shipyard, priority)
                     dbFunctions.access_add_ship_assignment(new_ship_name, True, "CHARTING_EXPLORER")
                     charting_ship_count += 1
-            time.sleep(1800)  # 30 minutes
+            tka_sleep(1800)  # 30 minutes
 
 
     dbFunctions.access_update_ship_assignment(ship, assignmentType="COMMAND_PHASE_D", assignmentSystem=explorer_system)

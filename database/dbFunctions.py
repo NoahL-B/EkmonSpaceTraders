@@ -30,9 +30,13 @@ def waypoint_to_sql(wp, update_not_insert=False):
 
     cmd += ", isUnderConstruction"
 
+    trait_truth_string = ""
+
     for t in wp.traits:
         trait_symbol = t["symbol"]
-        cmd += ", " + trait_symbol
+        if trait_symbol not in cmd:
+            cmd += ", " + trait_symbol
+            trait_truth_string += ", True"
 
     cmd += ') VALUES '
     cmd += "('" + wp.symbol + "', '" + wp.type + "', '" + wp.systemSymbol + "', '" + str(wp.x) + "', '" + str(wp.y) + "'"
@@ -42,8 +46,9 @@ def waypoint_to_sql(wp, update_not_insert=False):
 
     cmd += ", " + str(wp.isUnderConstruction)
 
-    for _ in wp.traits:
-        cmd += ", True"
+    cmd += trait_truth_string
+    #for _ in wp.traits:
+    #    cmd += ", True"
 
     cmd += ");"
     return cmd
@@ -60,21 +65,24 @@ def waypoint_to_sql_2(wp):
     if UNCHARTED_TRAIT_DICT in wp.traits:
         return False
 
-    cmd = 'UPDATE Waypoint SET Waypoint.UNCHARTED=False'
+    cmd = 'UPDATE Waypoint SET UNCHARTED=False'
 
     if wp.isUnderConstruction:
-        cmd += ", Waypoint.isUnderConstruction=True"
+        cmd += ", isUnderConstruction=True"
     else:
-        cmd += ", Waypoint.isUnderConstruction=False"
+        cmd += ", isUnderConstruction=False"
 
     if wp.faction is not None:
-        cmd += ", Waypoint.faction='" + wp.faction["symbol"] + "'"
+        cmd += ", faction='" + wp.faction["symbol"] + "'"
+
+
 
     for t in wp.traits:
         trait_symbol = t["symbol"]
-        cmd += ", Waypoint." + trait_symbol + "=True"
+        if trait_symbol not in cmd:
+            cmd += ", " + trait_symbol + "=True"
 
-    cmd += " WHERE (Waypoint.symbol='" + wp.symbol + "');"
+    cmd += " WHERE (symbol='" + wp.symbol + "');"
 
     return cmd
 
@@ -620,15 +628,15 @@ def get_waypoints_from_access(system=None):
                     "x": raw_wp[3],
                     "y": raw_wp[4],
                     "traits": traits,
-                    "isUnderConstruction": raw_wp[6]
+                    "isUnderConstruction": raw_wp[6] is not None and bool(int(raw_wp[6]))
                 }
                 faction = raw_wp[5]
                 if faction is not None and faction != "":
                     dict_wp["faction"] = faction
 
                 for trait_num in range(7, 76):
-                    if raw_wp[trait_num]:
-                        trait_name = raw_wp.cursor_description[trait_num][0]
+                    if raw_wp[trait_num] is not None and bool(int(raw_wp[trait_num])):
+                        trait_name = raw_wp.cursor_description[trait_num][0].upper()
                         traits.append({"symbol": trait_name})
 
                 if raw_wp[76] is not None:
@@ -654,7 +662,7 @@ def get_ship_roles_from_access():
 
         for c in cursor:
             ship_role = {'shipName': c[0],
-                         'hasAssignment': c[1],
+                         'hasAssignment': bool(int(c[1])),
                          'assignmentType': c[2],
                          'systemSymbol': c[3],
                          'waypointSymbol': c[4]}
@@ -691,15 +699,18 @@ def get_markets_from_access(system=None):
                     "supply": "NOT SET",
                     "purchasePrice": 99999,
                     "sellPrice": 0,
-                    "type": "NOT SET"
+                    "type": "NOT SET",
+                    "activity": None
                 }
-                if marketplace_entry[3] > 0:
+                trade_volume = marketplace_entry[3]
+                if trade_volume is not None and trade_volume > 0:
                     trade_good["tradeVolume"] = marketplace_entry[3]
                     trade_good["supply"] = marketplace_entry[4]
                     trade_good["purchasePrice"] = marketplace_entry[5]
                     trade_good["sellPrice"] = marketplace_entry[6]
                     trade_good["timeStamp"] = marketplace_entry[7]
                     trade_good["type"] = marketplace_entry[8]
+                    trade_good["activity"] = marketplace_entry[9]
                 marketplaces[waypoint_symbol]["tradeGoods"].append(trade_good)
 
     markets_list = []
@@ -708,7 +719,34 @@ def get_markets_from_access(system=None):
     return markets_list
 
 
-def access_add_ship_assignment(shipName, hasAssignment=False, assignmentType="", assignmentSystem="", assignmentWaypoint=""):
+@too_many_tables_handler
+def get_market_history_from_db(trade_good, waypoint):
+    cmd = "SELECT * FROM markets_history WHERE symbol=? AND waypoint=? ORDER BY timestamp"
+    history_list = list()
+    with get_cursor() as cursor:
+        cursor.execute(cmd, (trade_good, waypoint))
+
+
+        for marketplace_entry in cursor:
+            waypoint_symbol = marketplace_entry[1]
+
+            trade_good = {"waypoint": waypoint_symbol,
+                          "symbol": marketplace_entry[2],
+                          "tradeVolume": marketplace_entry[3],
+                          "supply": marketplace_entry[4],
+                          "purchasePrice": marketplace_entry[5],
+                          "sellPrice": marketplace_entry[6],
+                          "timeStamp": marketplace_entry[7],
+                          "type": marketplace_entry[8],
+                          "activity": marketplace_entry[9]}
+            history_list.append(trade_good)
+
+    return history_list
+
+
+
+
+def access_add_ship_assignment(shipName, hasAssignment=False, assignmentType="", assignmentSystem=None, assignmentWaypoint=None):
     access_insert_entry('ShipAssignments',
                         ["shipName", "hasAssignment", "assignmentType", "assignmentSystem", "assignmentWaypoint"],
                         [shipName, hasAssignment, assignmentType, assignmentSystem, assignmentWaypoint])
@@ -744,12 +782,16 @@ def access_insert_entry(table_name, column_name_list, value_list):
 
 @too_many_tables_handler
 def access_update_entry(table_name, update_column_name_list, update_value_list, where_column_name_list, where_value_list):
-    cmd = "UPDATE " + table_name + " SET " + table_name + "." + update_column_name_list[0] + ' = ?'
+    # cmd = "UPDATE " + table_name + " SET " + table_name + "." + update_column_name_list[0] + ' = ?'
+    cmd = "UPDATE " + table_name + " SET " + update_column_name_list[0] + ' = ?'
     for i in range(1, len(update_column_name_list)):
-        cmd += ", " + table_name + "." + update_column_name_list[i] + ' = ?'
-    cmd += " WHERE (((" + table_name + "." + where_column_name_list[0] + ')=?)'
+        # cmd += ", " + table_name + "." + update_column_name_list[i] + ' = ?'
+        cmd += ", " + update_column_name_list[i] + ' = ?'
+    # cmd += " WHERE (((" + table_name + "." + where_column_name_list[0] + ')=?)'
+    cmd += " WHERE (((" + where_column_name_list[0] + ')=?)'
     for i in range(1, len(where_column_name_list)):
-        cmd += " AND ((" + table_name + "." + where_column_name_list[i] + ')=?)'
+        # cmd += " AND ((" + table_name + "." + where_column_name_list[i] + ')=?)'
+        cmd += " AND ((" + where_column_name_list[i] + ')=?)'
     cmd += ");"
     params = tuple(update_value_list + where_value_list)
 
@@ -987,6 +1029,16 @@ def access_record_market(market_dict):
             else:
                 access_insert_entry("Markets", ["Waypoint", "Symbol", "TradeVolume", "Supply", "PurchasePrice", "SellPrice", "Type"], [waypoint, trade_good["symbol"], trade_good["tradeVolume"], trade_good["supply"], trade_good["purchasePrice"], trade_good["sellPrice"], trade_good["type"]])
                 access_update_entry("Markets", ["timestamp"], [current_time], ["Waypoint", "Symbol"], [waypoint, trade_good["symbol"]])
+
+            table_name = "markets_history"
+            column_name_list = ["waypoint", "symbol", "tradevolume", "supply", "purchaseprice", "sellprice", "timestamp", "type"]
+            value_list = [waypoint, trade_good["symbol"], trade_good["tradeVolume"], trade_good["supply"], trade_good["purchasePrice"], trade_good["sellPrice"], current_time, trade_good["type"]]
+            if "activity" in trade_good.keys():
+                column_name_list.append("activity")
+                value_list.append(trade_good["activity"])
+                access_update_entry("Markets",["activity"], [trade_good["activity"]], ["Waypoint", "Symbol"], [waypoint, trade_good["symbol"]])
+            access_insert_entry(table_name, column_name_list, value_list)
+
     else:
         access_record_low_info_market(market_dict)
 
@@ -1009,7 +1061,9 @@ def access_record_low_info_market(market_dict):
 
 @too_many_tables_handler
 def access_replenishing_trades(system):
-    cmd = "EXEC ReplenishingTrades @System = ?"
+    #cmd = "EXEC ReplenishingTrades @System = ?"
+
+    cmd = "SELECT * FROM replenishing_trades WHERE SystemSymbol=?"
     possible_trades = []
     with get_cursor() as cursor:
         cursor.execute(cmd, system)
@@ -1031,7 +1085,10 @@ def access_replenishing_trades(system):
 
 @too_many_tables_handler
 def access_profitable_trades(system):
-    cmd = "EXEC ProfitableTrades @System = ?"
+    #cmd = "EXEC ProfitableTrades @System = ?"
+
+    cmd = "SELECT * FROM profitable_trades WHERE Systemsymbol=?"
+
     possible_trades = []
     with get_cursor() as cursor:
         cursor.execute(cmd, system)

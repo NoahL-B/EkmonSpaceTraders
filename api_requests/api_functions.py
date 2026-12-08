@@ -250,6 +250,8 @@ def findShipyard(system, ship_type):
 
 def buyShip(token: str, shipyard: str, shipType: str, priority: str = "NORMAL"):
     purchasedShip = purchase_ship(token, shipType, shipyard)
+    system = waypoint_name_to_system_name(shipyard)
+    get_shipyard(token, system, shipyard, "HIGH")
     if "data" in purchasedShip.keys():
         shipName = purchasedShip["data"]["ship"]["symbol"]
         orbit_ship(token, shipName, priority)

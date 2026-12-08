@@ -2,6 +2,7 @@
 
 import SECRETS
 import main
+from api_requests.raw_api_requests import get_system
 from main import *
 
 
@@ -13,6 +14,18 @@ def fill_table_defaults():
     satellite_ship_name = UNAME + "-2"
 
     with get_cursor() as cursor:
+        cursor.execute("SELECT * FROM system")
+        home_sys_populated = False
+        for row in cursor:
+            if row[0] == SYSTEM:
+                home_sys_populated = True
+        if not home_sys_populated:
+            home_system = [get_system(TOKEN, SYSTEM)["data"]]
+            dbFunctions.populate_systems(home_system)
+            dbFunctions.populate_waypoints(home_system)
+
+
+
         cursor.execute("SELECT * FROM ShipAssignments")
         need_to_add = [command_ship_name, satellite_ship_name]
         for row in cursor:
